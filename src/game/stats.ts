@@ -89,6 +89,7 @@ export function resolveRobot(save: SaveData): RobotStats {
     shield: 0,
     shieldRegen: 0,
     repair: 0,
+    jet: null,
   };
   if (has('armor_plating')) s.maxHp += 100;
   if (has('reactor')) s.powerCapacity += 2;
@@ -101,6 +102,7 @@ export function resolveRobot(save: SaveData): RobotStats {
     s.shield += core.shield ?? 0;
     s.shieldRegen += core.shieldRegen ?? 0;
     s.repair += core.repair ?? 0;
+    s.jet = core.jet ?? null;
   }
   return s;
 }

@@ -113,6 +113,22 @@ export class Effects {
     }
   }
 
+  /** 제트 분사: dir 방향(단위 벡터)으로 짧게 뿜어져 나가며 커지는 불꽃 */
+  thrust(from: THREE.Vector3, dir: THREE.Vector3): void {
+    // 매 프레임 두 분사구에서 나오므로, 가산 혼합으로 하얗게 타 버리지 않게 입자 수와 불투명도를 낮춘다
+    if (Math.random() < 0.4) return;
+    const color = Math.random() < 0.6 ? 0xff6a14 : 0xffa53a;
+    const m = new THREE.Mesh(SPHERE_GEO, additive(color, 0.2));
+    m.position.copy(from);
+    const vel = dir
+      .clone()
+      .add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.2))
+      .normalize()
+      .multiplyScalar(10 + Math.random() * 3);
+    const life = 0.12 + Math.random() * 0.08;
+    this.add({ mesh: m, life, max: life, vel, baseScale: 0.09, grow: 2 });
+  }
+
   /** 퍼져 나가는 고리 (EMP 펄스) */
   shockwave(pos: THREE.Vector3, radius: number, color: number): void {
     const ring = new THREE.Mesh(RING_GEO, additive(color, 0.8));

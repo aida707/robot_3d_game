@@ -38,6 +38,9 @@ const MOVE_EFFECTS = {
 };
 
 const ROBOT_CHEST_Y = 2.1;
+/** 제트팩은 주변 이 거리 안에 다른 적이 JET_MAX_CROWD기보다 많이 있는 적에게는 뛰어들지 않는다 */
+const JET_CROWD_RADIUS = 4;
+const JET_MAX_CROWD = 2;
 /** 피해 숫자를 모아서 띄우는 간격(초). 연사 무기가 숫자로 화면을 덮지 않게 한다. */
 const NUMBER_WINDOW = 0.25;
 
@@ -197,6 +200,10 @@ export class Battle {
   private numbers: DamageNumbers | null;
   private robotAcc = newAcc();
   private hpScale: number;
+  /** 제트팩 다음 돌진까지 남은 시간 (전투 시작 직후 바로 뛰지 않도록 조금 기다린다) */
+  private jetCooldown = 2;
+  /** 진행 중인 제트팩 돌진. 이 동안 로봇은 target만 노리고, 적은 로봇을 노리지 못한다 */
+  private dash: { target: Enemy; from: THREE.Vector3; land: THREE.Vector3; t: number } | null = null;
 
   constructor(
     private arena: Arena,
@@ -377,7 +384,9 @@ export class Battle {
     this.endTimer = victory ? 1.5 : 2.5;
     for (const w of this.weapons) if (w.beam) w.beam.visible = false;
     if (this.arcIndicator) this.arcIndicator.visible = false;
-    // 결과 연출(승리 춤 등)은 정면 자세로
+    // 결과 연출(승리 춤 등)은 정면 자세로. 날아가던 중이면 그 자리에 내려놓는다
+    this.dash = null;
+    this.robot.group.position.y = 0;
     this.robot.group.rotation.y = this.aimYaw;
     this.robot.setTorsoYaw(0);
     this.robot.animateWalk(0, 0);
@@ -459,6 +468,24 @@ export class Battle {
 
     const g = this.robot.group;
     const p = g.position;
+
+    // 제트팩: 돌진 중이면 비행만 하고, 아니면 돌진할 적을 찾는다
+    if (s.jet) {
+      if (!this.dash) {
+        this.jetCooldown -= dt;
+        const target = this.jetCooldown <= 0 ? this.pickDashTarget(p) : null;
+        if (target) {
+          this.dash = { target, from: p.clone(), land: this.landPoint(target, p), t: 0 };
+          this.sfx.play('missile');
+          this.arena.addShake(0.1);
+        }
+      }
+      if (this.dash) {
+        this.updateDash(dt);
+        return;
+      }
+    }
+
     const nearest = this.nearestEnemy(p);
     let moving = false;
     let moveYaw: number | null = null;
@@ -514,6 +541,127 @@ export class Battle {
     this.robot.animateWalk(this.walkPhase, this.walkAmount);
     g.updateMatrixWorld(true);
     this.robotMoving = moving;
+  }
+
+  // ─── 제트팩 돌진 ───────────────────────────────────────
+
+  /**
+   * 돌진할 적: 돌진 거리 안의 지상 적 중 조준 칩 우선순위가 가장 높은 적 (동률이면 가까운 순).
+   * 비행체 앞에는 착지할 수 없고, 적이 떼로 뭉쳐 있는 곳에는 뛰어들지 않는다.
+   */
+  private pickDashTarget(p: THREE.Vector3): Enemy | null {
+    const jet = this.stats.jet!;
+    let best: Enemy | null = null;
+    let bestKey = Infinity;
+    let bestD = Infinity;
+    for (const e of this.enemies) {
+      if (!e.alive || e.def.flying) continue;
+      const d = this.distanceTo(p, e);
+      if (d < jet.minRange || d > jet.range) continue;
+      if (this.crowdAround(e) > JET_MAX_CROWD) continue;
+      const key = this.priorityKey(e);
+      if (key < bestKey || (key === bestKey && d < bestD)) {
+        best = e;
+        bestKey = key;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** 그 적 주변(JET_CROWD_RADIUS 안)에 있는 다른 적의 수 */
+  private crowdAround(target: Enemy): number {
+    let n = 0;
+    for (const e of this.enemies) {
+      if (e === target || !e.alive) continue;
+      if (Math.hypot(e.pos.x - target.pos.x, e.pos.z - target.pos.z) - e.def.radius <= JET_CROWD_RADIUS + target.def.radius) n++;
+    }
+    return n;
+  }
+
+  /** 출발점에서 본 적의 바로 앞 (서로 닿을락 말락 한 거리) */
+  private landPoint(e: Enemy, from: THREE.Vector3): THREE.Vector3 {
+    const dir = new THREE.Vector3(e.pos.x - from.x, 0, e.pos.z - from.z);
+    const len = dir.length();
+    if (len > 1e-4) dir.divideScalar(len);
+    const gap = e.def.radius + ROBOT.radius + 0.2;
+    const land = new THREE.Vector3(e.pos.x - dir.x * gap, 0, e.pos.z - dir.z * gap);
+    const r = Math.hypot(land.x, land.z);
+    const maxR = this.arena.radius - 1;
+    if (r > maxR) land.multiplyScalar(maxR / r);
+    return land;
+  }
+
+  private updateDash(dt: number): void {
+    const jet = this.stats.jet!;
+    const d = this.dash!;
+    const g = this.robot.group;
+    const p = g.position;
+    d.t = Math.min(1, d.t + dt / jet.duration);
+    // 적이 움직여도 그 앞에 내려앉도록 착지점을 계속 따라간다
+    if (d.target.alive) d.land.copy(this.landPoint(d.target, d.from));
+
+    // 수평으로는 처음에 빠르고 착지 직전에 느려지며, 높이는 포물선
+    const e = 1 - (1 - d.t) * (1 - d.t);
+    p.x = d.from.x + (d.land.x - d.from.x) * e;
+    p.z = d.from.z + (d.land.z - d.from.z) * e;
+    p.y = Math.sin(d.t * Math.PI) * jet.height;
+
+    // 돌진하는 동안 적을 바라본다 (빠르게 돌아선다)
+    const look = d.target.alive ? d.target.pos : d.land;
+    const yaw = Math.atan2(look.x - p.x, look.z - p.z);
+    this.aimYaw = turnToward(this.aimYaw, yaw, Math.PI * 4 * dt);
+    this.legsYaw = this.aimYaw;
+    g.rotation.y = this.aimYaw;
+    this.robot.setTorsoYaw(0);
+    if (this.arcIndicator) {
+      this.arcIndicator.position.set(p.x, 0.06, p.z);
+      this.arcIndicator.rotation.y = this.aimYaw;
+    }
+
+    this.walkAmount += (0 - this.walkAmount) * Math.min(1, dt * 8);
+    this.robot.animateWalk(this.walkPhase, this.walkAmount);
+    g.updateMatrixWorld(true);
+    this.robotMoving = true;
+
+    // 분사 불꽃: 진행 방향의 뒤쪽, 조금 아래로
+    if (d.t < 0.92) {
+      const tilt = 0.6; // 약 35° 아래로
+      const dir = new THREE.Vector3(-Math.sin(this.aimYaw) * Math.cos(tilt), -Math.sin(tilt), -Math.cos(this.aimYaw) * Math.cos(tilt));
+      const nozzles = (this.robot.weaponMeshes.core?.userData.nozzles as THREE.Object3D[] | undefined) ?? [];
+      const fallback = new THREE.Vector3(p.x - Math.sin(this.aimYaw) * 0.7, p.y + 1.6, p.z - Math.cos(this.aimYaw) * 0.7);
+      const sources = nozzles.length ? nozzles.map((n) => n.getWorldPosition(new THREE.Vector3())) : [fallback];
+      for (const src of sources) {
+        this.effects.thrust(src, dir);
+        if (d.t < 0.25) this.effects.thrust(src, dir); // 이륙할 때 더 세게
+      }
+      if (Math.random() < dt * 25) this.effects.smoke(sources[0]);
+    }
+
+    if (d.t >= 1) this.landDash();
+  }
+
+  /** 착지: 돌진한 적 하나에게만 충돌 피해 */
+  private landDash(): void {
+    const jet = this.stats.jet!;
+    const d = this.dash!;
+    this.dash = null;
+    this.jetCooldown = jet.cooldown;
+    const p = this.robot.group.position;
+    p.y = 0;
+    this.robot.group.updateMatrixWorld(true);
+    const ground = new THREE.Vector3(p.x, 0.3, p.z);
+    this.effects.shockwave(ground, 2.2, 0xff8a3d);
+    this.effects.smoke(ground);
+    this.arena.addShake(0.25);
+    if (d.target.alive) {
+      this.effects.sparks(this.hitPoint(d.target), 0xffc04a, 8);
+      this.damageEnemy(d.target, jet.damage, 'kinetic', jet.pierce);
+      if (d.target.alive && jet.stun > 0) {
+        d.target.stun = Math.max(d.target.stun, d.target.def.boss ? jet.stun / 2 : jet.stun);
+      }
+    }
+    this.sfx.play('explosion');
   }
 
   // ─── 조준 방향 ─────────────────────────────────────────
@@ -641,6 +789,11 @@ export class Battle {
 
       w.cooldown -= dt * this.fireRateMult();
       if (w.cooldown > 0) continue;
+      // EMP는 주변 적 모두를 치므로, 한 적만 노리는 제트팩 돌진 중에는 쉰다
+      if (this.dash && w.def.fireMode === 'emp') {
+        w.cooldown = 0;
+        continue;
+      }
       const targets = this.enemiesInRange(p, w.def, w.def.burst);
       if (targets.length === 0) {
         w.cooldown = 0;
@@ -872,7 +1025,13 @@ export class Battle {
     const flame = w.def.fireMode === 'flame';
     const p = this.robot.group.position;
     let t = w.beamTarget;
-    if (!t || !t.alive || this.distanceTo(p, t) > this.rangeOf(w.def) || (!w.def.omni && !this.inFireArc(t))) {
+    if (
+      !t ||
+      !t.alive ||
+      (this.dash && t !== this.dash.target) ||
+      this.distanceTo(p, t) > this.rangeOf(w.def) ||
+      (!w.def.omni && !this.inFireArc(t))
+    ) {
       t = this.enemiesInRange(p, w.def, 1)[0] ?? null;
     }
     w.beamTarget = t;
@@ -984,7 +1143,8 @@ export class Battle {
       }
 
       if (!stunned) e.cooldown -= dt;
-      if (!stunned && !this.finished && d <= reach && e.cooldown <= 0) {
+      // 제트팩으로 날아가는 로봇은 노릴 수 없다 (착지하면 바로 공격한다)
+      if (!stunned && !this.finished && !this.dash && d <= reach && e.cooldown <= 0) {
         e.cooldown = def.attackCooldown;
         this.enemyAttack(e);
       }
@@ -1122,7 +1282,7 @@ export class Battle {
         b.pos.x += nx * overlap * (ma / (ma + mb));
         b.pos.z += nz * overlap * (ma / (ma + mb));
       }
-      if (!this.robotDead && !a.def.flying) {
+      if (!this.robotDead && !this.dash && !a.def.flying) {
         const dx = a.pos.x - rp.x;
         const dz = a.pos.z - rp.z;
         const min = a.def.radius + ROBOT.radius;
@@ -1174,7 +1334,8 @@ export class Battle {
         continue;
       }
       if (pr.kind === 'enemy') {
-        if (!this.robotDead) pr.aim.set(rp.x, ROBOT_CHEST_Y, rp.z);
+        // 제트팩 돌진 중에는 추적을 놓쳐 원래 겨눈 곳으로 날아간다
+        if (!this.robotDead && !this.dash) pr.aim.set(rp.x, ROBOT_CHEST_Y, rp.z);
       } else if (pr.target?.alive) {
         pr.aim.copy(this.hitPoint(pr.target));
       }
@@ -1231,7 +1392,7 @@ export class Battle {
       case 'enemy': {
         const rp = this.robot.group.position;
         this.effects.sparks(at, 0xffaa55, 4);
-        if (!this.robotDead && Math.hypot(at.x - rp.x, at.z - rp.z) < 1.8) this.damageRobot(pr.damage);
+        if (!this.robotDead && !this.dash && Math.hypot(at.x - rp.x, at.z - rp.z) < 1.8) this.damageRobot(pr.damage);
         break;
       }
     }
@@ -1268,6 +1429,7 @@ export class Battle {
     const minRange = w.minRange ?? 0;
     for (const e of this.enemies) {
       if (!e.alive || !layerMatches(w.targets, e)) continue;
+      if (this.dash && e !== this.dash.target) continue; // 제트팩 돌진 중에는 돌진한 적만
       if (!w.omni && !this.inFireArc(e)) continue; // 전방 무기는 정면 사격 각도 안만
       const d = this.distanceTo(p, e);
       if (d <= this.rangeOf(w) && d >= minRange) list.push({ e, d, key: this.priorityKey(e) });

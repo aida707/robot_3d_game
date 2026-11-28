@@ -120,6 +120,27 @@ export interface ModuleDef {
   shield?: number;
   shieldRegen?: number;
   repair?: number;
+  /** 제트팩 돌진 (제트팩) */
+  jet?: JetDef;
+}
+
+/** 제트팩: 떨어진 지상 적 하나에게 날아올라 바로 앞에 착지하며 들이받는다 */
+export interface JetDef {
+  /** 이 거리(적 표면까지) 안의 적에게만 돌진한다 */
+  range: number;
+  /** 이보다 가까운 적에게는 돌진하지 않는다 */
+  minRange: number;
+  /** 돌진 사이 대기 시간(초) */
+  cooldown: number;
+  /** 날아가는 시간(초) */
+  duration: number;
+  /** 최고 높이 */
+  height: number;
+  /** 착지 충돌 피해 (돌진한 적 하나에게만) */
+  damage: number;
+  pierce: number;
+  /** 착지 충격으로 그 적을 기절시키는 시간(초). 보스는 절반 */
+  stun: number;
 }
 
 export interface ResearchDef {
@@ -182,6 +203,7 @@ export interface RobotStats {
   shield: number;
   shieldRegen: number;
   repair: number;
+  jet: JetDef | null;
 }
 
 /** 전투 시작에 필요한 모든 것 (저장 데이터에서 계산) */

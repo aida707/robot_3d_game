@@ -172,6 +172,31 @@ export function buildModule(id: string): THREE.Group {
   const def = MODULE_MAP[id];
   const g = new THREE.Group();
   const dark = std(0x2a3038, { roughness: 0.6 });
+  if (def.jet) {
+    // 제트팩: 등판 위에 추진기 두 개. 분사구는 아래·뒤를 향하고, 불꽃 위치를 userData.nozzles에 담는다
+    const metal = std(0x5a6470, { metalness: 0.7, roughness: 0.35 });
+    g.add(box(0.8, 0.7, 0.25, dark, 0, 0, -0.12));
+    const nozzles: THREE.Object3D[] = [];
+    for (const x of [-0.28, 0.28]) {
+      const tank = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.85, 12), metal));
+      tank.position.set(x, 0.05, -0.38);
+      g.add(tank);
+      const bell = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.18, 0.22, 12), dark));
+      bell.position.set(x, -0.48, -0.42);
+      bell.rotation.x = -0.35;
+      g.add(bell);
+      const glowRing = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.03, 12), glow(def.color, 2));
+      glowRing.position.set(x, -0.59, -0.46);
+      glowRing.rotation.x = -0.35;
+      g.add(glowRing);
+      const nozzle = new THREE.Object3D();
+      nozzle.position.set(x, -0.62, -0.48);
+      g.add(nozzle);
+      nozzles.push(nozzle);
+    }
+    g.userData.nozzles = nozzles;
+    return g;
+  }
   g.add(box(1.0, 0.8, 0.4, dark, 0, 0, -0.2));
   g.add(box(0.7, 0.12, 0.05, glow(def.color, 2.5), 0, 0.15, -0.42));
   g.add(box(0.7, 0.12, 0.05, glow(def.color, 2.5), 0, -0.1, -0.42));

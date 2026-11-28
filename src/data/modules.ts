@@ -32,6 +32,16 @@ export const MODULES: ModuleDef[] = [
     color: 0x5be37a,
     repair: 5,
   },
+  {
+    id: 'jetpack',
+    name: '돌격 제트팩',
+    desc: '4~12 거리의 지상 적에게 살짝 떠올라 날아가 바로 앞에 착지하며 들이받는다(피해 120, 1.5초 기절, 그 적 하나만). 날아가는 동안에는 그 적만 노리고, 적도 로봇을 노리지 못한다. 떼로 뭉친 적에게는 뛰어들지 않으며, 4초마다 다시 쓸 수 있다. 방어 기능은 없다.',
+    power: 2,
+    cost: 900,
+    research: 'move_ai',
+    color: 0xff8a3d,
+    jet: { range: 12, minRange: 4, cooldown: 4, duration: 0.75, height: 2.2, damage: 120, pierce: 0.4, stun: 1.5 },
+  },
 ];
 
 export const MODULE_MAP: Record<string, ModuleDef> = Object.fromEntries(MODULES.map((m) => [m.id, m]));
